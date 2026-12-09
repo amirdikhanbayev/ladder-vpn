@@ -1,4 +1,6 @@
-# vless-reality-3xui
+# ladder-vpn 🪜
+
+> 梯子 (*tīzi*, "ladder") — what people in China call a VPN: the thing you use to climb over the wall.
 
 A self-hosted VPN that works from mainland China: **VLESS + Reality (Xray)** managed through the **3x-ui** web panel, running in Docker.
 
@@ -63,7 +65,7 @@ The server needs:
 - Inbound TCP 443 allowed by the provider firewall.
 
 ```bash
-git clone <this repo> /opt/vpn && cd /opt/vpn
+git clone <this repo> /opt/ladder-vpn && cd /opt/ladder-vpn
 cp .env.example .env
 ```
 
@@ -122,7 +124,7 @@ Then **SNI** = the subdomain, and **Target** is:
 ## 3. Start 3x-ui
 
 ```bash
-cd /opt/vpn
+cd /opt/ladder-vpn
 docker compose up -d
 docker compose ps                         # 3x-ui is "running"
 docker compose logs --tail 50 xui         # note any printed username/password/webBasePath
@@ -276,3 +278,7 @@ Get links or QR codes in the panel: **Inbounds → client → QR / copy link**.
 | Client connects but nothing loads | client address/port points to 8443 instead of `<ip>:443`, or wrong SNI / public key / short ID |
 | Chinese sites don't load through the VPN | expected with the server rules: enable China-direct routing in the client |
 | Works abroad, not in China | IP blocked (check itdog), or the Reality target is blocked in China. Pick another target |
+
+## License
+
+[MIT](LICENSE). 3x-ui and Xray are separate projects under their own licenses (GPL-3.0 and MPL-2.0); this repo only references their Docker images.
