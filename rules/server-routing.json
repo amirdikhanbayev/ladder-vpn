@@ -1,0 +1,46 @@
+{
+  "rules": [
+    {
+      "type": "field",
+      "inboundTag": [
+        "api"
+      ],
+      "outboundTag": "api"
+    },
+    {
+      "type": "field",
+      "ip": [
+        "geoip:private"
+      ],
+      "outboundTag": "blocked"
+    },
+    {
+      "type": "field",
+      "protocol": [
+        "bittorrent"
+      ],
+      "outboundTag": "blocked"
+    },
+    {
+      "type": "field",
+      "domain": [
+        "geosite:category-ads-all"
+      ],
+      "outboundTag": "blocked"
+    },
+    {
+      "type": "field",
+      "domain": [
+        "geosite:cn"
+      ],
+      "outboundTag": "blocked"
+    },
+    {
+      "type": "field",
+      "ip": [
+        "geoip:cn"
+      ],
+      "outboundTag": "blocked"
+    }
+  ]
+}

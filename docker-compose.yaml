@@ -1,0 +1,23 @@
+# 3x-ui: web panel + Xray core (VLESS + Reality).
+# All knobs live in .env (see .env.example). Inbounds, users and routing are
+# configured in the panel and stored in ./data/db — back that folder up.
+#
+# The panel is published on 127.0.0.1 only. Reach it through an SSH tunnel:
+#   ssh -L 2053:127.0.0.1:2053 root@<server>   ->  http://localhost:2053
+
+services:
+  xui:
+    image: ${XUI_IMAGE:-ghcr.io/mhsanaei/3x-ui:latest}
+    container_name: ${XUI_CONTAINER:-3x-ui}
+    restart: unless-stopped
+    environment:
+      XRAY_VMESS_AEAD_FORCED: "false"
+      XUI_ENABLE_FAIL2BAN: "true"
+    ports:
+      - "127.0.0.1:${PANEL_PORT:-2053}:2053"
+      - "${VPN_BIND:-0.0.0.0}:${VPN_PORT:-443}:${XRAY_PORT:-443}"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets Reality fall back to an nginx running on the host
+    volumes:
+      - ./data/db:/etc/x-ui
+      - ./data/cert:/root/cert

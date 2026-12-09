@@ -1,0 +1,14 @@
+# Only for "behind nginx" mode when nginx itself runs in Docker.
+# Joins 3x-ui to nginx's network so nginx can reach it by container name.
+# Enable via .env:
+#   COMPOSE_FILE=docker-compose.yaml:compose.nginx-network.yaml
+#   NGINX_NETWORK=<network of the nginx container>
+
+services:
+  xui:
+    networks: [default, nginx]
+
+networks:
+  nginx:
+    name: ${NGINX_NETWORK:?set NGINX_NETWORK in .env}
+    external: true
