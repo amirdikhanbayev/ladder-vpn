@@ -18,6 +18,8 @@ Mode B   client ──TCP 443──► nginx stream (ssl_preread)
                               └─ anything else  ──► your existing https sites (127.0.0.1:8443)
 ```
 
+Tested end-to-end with **3x-ui 3.12 / Xray 26.11** in Mode B (nginx in Docker, self-steal). 3x-ui changes its UI and API between major versions: if something here no longer matches, trust the panel and the API docs embedded in it.
+
 Why this stack:
 - WireGuard, OpenVPN and plain Shadowsocks are fingerprinted and blocked by the GFW within minutes to days.
 - Reality makes the TLS handshake look like a connection to a real website. Probes that are not VPN clients get forwarded to that real site.
@@ -32,7 +34,8 @@ Why this stack:
 | `nginx/stream-sni.conf` | Mode B: `stream {}` block that splits 443 by SNI |
 | `nginx/site-listen.conf` | Mode B: new `listen` lines for existing https server blocks |
 | `nginx/decoy.conf` | Mode B, optional: decoy site for the "self-steal" Reality target |
-| `rules/server-routing.json` | Xray routing rules for the server (paste into the panel) |
+| `scripts/xui.py` | Panel API helper: creates the inbound + clients, applies server rules, prints links, adds/removes clients |
+| `rules/server-routing.json` | Xray routing rules for the server (applied by `xui.py setup`, or paste into the panel) |
 | `rules/client-routing.json` | Split-routing rules for clients: China direct, rest via VPN |
 | `data/` | Created at runtime: panel DB (users, keys). Gitignored. **Back it up.** |
 
@@ -114,7 +117,14 @@ In Mode B, `<host>` is also the `__VPN_SNI__` for nginx.
 
 **Option 2: "self-steal" (Mode B with an existing nginx and a domain).** The VPN pretends to be **your own subdomain** with a real certificate, so the SNI matches the server IP. This resists detection better long-term, but needs:
 - an A record for the subdomain, e.g. `cdn.example.com` → server IP. Use a boring name, **not** `vpn` or `proxy`;
-- a certificate that covers it. Extend the existing certbot certificate with `--expand -d cdn.example.com`, or issue a new one with whatever method the server already uses;
+- a certificate that covers it. Extend the existing certbot certificate with `--expand -d cdn.example.com`, or issue a new one with whatever method the server already uses. If certbot uses `standalone` while nginx holds port 80, renewals fail silently. Store stop/start hooks so they work:
+  ```bash
+  certbot certonly --standalone --cert-name <main-domain> -d <main-domain> -d www.<main-domain> -d cdn.<main-domain> \
+    --expand --key-type ecdsa -n \
+    --pre-hook "docker stop <nginx>" --post-hook "docker start <nginx>" \
+    --deploy-hook "<copy the renewed cert to wherever nginx reads it, if it is not /etc/letsencrypt>"
+  ```
+  Each issue or renewal, **including `--dry-run`**, takes the sites down for about 20 s. Tell the user first;
 - `nginx/decoy.conf`, installed in step 6.
 
 Then **SNI** = the subdomain, and **Target** is:
@@ -127,8 +137,10 @@ Then **SNI** = the subdomain, and **Target** is:
 cd /opt/ladder-vpn
 docker compose up -d
 docker compose ps                         # 3x-ui is "running"
-docker compose logs --tail 50 xui         # note any printed username/password/webBasePath
+docker compose logs xui | grep -iE 'username|password|webBasePath'
 ```
+
+On first start 3x-ui (3.x) **generates a random username and password and prints them once** in the log (`No panel user existed, so one was generated. Username: … Password: …`). Save them: you need them for step 5. Older 2.x versions used `admin` / `admin`.
 
 **Check:** `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:2053/` returns `200`, or a redirect code if a web base path is set.
 
@@ -142,12 +154,38 @@ ssh -L 2053:127.0.0.1:2053 root@<server-ip>
 
 Then browse to `http://localhost:2053/<webBasePath if any>`.
 
-- The default credentials are `admin` / `admin` unless the logs printed others.
-- If they are unknown, list the CLI options with `docker exec 3x-ui /app/x-ui setting -h`. Reset with `docker exec 3x-ui /app/x-ui setting -username <u> -password <p>`, then `docker compose restart`.
-- **Panel Settings → Authentication**: set a strong username and password.
+- Log in with the credentials from step 3.
+- If they are lost, list the CLI options with `docker exec 3x-ui /app/x-ui setting -h`. Reset with `docker exec 3x-ui /app/x-ui setting -username <u> -password <p>`, then `docker compose restart`.
+- **Panel Settings → Authentication**: set a new username and password. The generated ones are still in `docker logs`. An agent should run step 5 with the generated credentials first and then tell the user to change them.
 - **Panel Settings**: set a random **Web Base Path**. Leave Listen IP empty: Docker already publishes the panel only on `127.0.0.1`.
 
 ## 5. Create the VLESS + Reality inbound
+
+### Option 1: script (recommended, required for agents)
+
+`scripts/xui.py` talks to the panel API: it logs in, handles CSRF, generates the Reality keys inside the container, and creates the inbound with clients. It also applies `rules/server-routing.json` (step 7), restarts Xray and prints the client links. It is idempotent: if the inbound `ladder-reality` already exists, it is not created again.
+
+```bash
+export XUI_USER='<user>' XUI_PASS='<password>'    # from step 3
+# add --panel http://127.0.0.1:2053/<webBasePath> if a base path is set
+
+# Mode A, third-party target
+./scripts/xui.py setup --public-host <server-ip> --port 443 \
+    --target www.example.com:443 --sni www.example.com --clients phone,laptop
+
+# Mode B, self-steal, nginx in Docker
+./scripts/xui.py setup --public-host <server-ip> --port 8443 --proxy-protocol \
+    --target <nginx-container>:8444 --sni cdn.example.com --clients phone,laptop
+```
+
+- `--port` must equal `XRAY_PORT` from `.env`.
+- `--proxy-protocol` is for Mode B only.
+- Add `--skip-rules` to leave the server routing untouched.
+- In Mode B Xray logs `REALITY: Listening on non-443 ports…`. That is expected: clients still connect on public 443 through nginx.
+
+Other commands: `./scripts/xui.py links`, `add-client <name>`, `del-client <name>`.
+
+### Option 2: by hand in the panel
 
 **Inbounds → Add Inbound**:
 
@@ -172,7 +210,7 @@ Then browse to `http://localhost:2053/<webBasePath if any>`.
 - If this 3x-ui version has no External Proxy option, tell the user to change the port to 443 in the client after import.
 - Always use the **IP** as the address, not a domain: DNS inside China is poisoned.
 
-Create **one client per device or person** (⋯ → Add Client). That gives per-client traffic stats and lets you disable one client without affecting the rest.
+Create **one client per device or person** (⋯ → Add Client, or `./scripts/xui.py add-client <name>`). That gives per-client traffic stats and lets you disable one client without affecting the rest.
 
 ## 6. Mode B only: wire up nginx
 
@@ -202,7 +240,7 @@ If anything broke, restore the backups and reload.
 
 ## 7. Server routing rules
 
-**Xray Configs → Advanced → Routing**: replace the `rules` array with the one from `rules/server-routing.json`, then **Save** and **Restart Xray**.
+`xui.py setup` already applied these rules. To apply them by hand: **Xray Configs → Advanced → Routing** → replace the `rules` array with the one from `rules/server-routing.json` → **Save** → **Restart Xray**.
 
 | Rule | Why |
 |---|---|
@@ -264,7 +302,8 @@ Get links or QR codes in the panel: **Inbounds → client → QR / copy link**.
 | Update | `docker compose pull && docker compose up -d` |
 | Back up | copy `data/db/x-ui.db`. The panel also has Backup & Restore, with optional Telegram backups |
 | Logs | `docker compose logs -f xui`, or Logs in the panel |
-| Add or revoke a user | in the panel. Each client has its own UUID, traffic stats, limits and expiry |
+| Add or revoke a user | `./scripts/xui.py add-client <name>` / `del-client <name>`, or in the panel. Each client has its own UUID, traffic stats, limits and expiry |
+| Device limit | none by default: one link works on any number of devices at once. Per-client **IP limit** (`limitIp`) caps simultaneous IPs; it relies on the Xray access log + fail2ban (`XUI_ENABLE_FAIL2BAN=true` is set in compose) |
 | IP blocked in China | new IP from the provider → update External Proxy / client addresses → re-share links |
 | Rotate keys | edit the inbound → Get New Cert → re-share links |
 
@@ -275,6 +314,7 @@ Get links or QR codes in the panel: **Inbounds → client → QR / copy link**.
 | Mode B: VPN connects, then immediately drops; xray log shows TLS/handshake errors | Proxy Protocol is off in the inbound, or nginx is missing `proxy_protocol on` |
 | Mode B: sites return `400` or broken TLS after the change | some `server {}` still has `listen 443`, or is missing `proxy_protocol` on its `listen 127.0.0.1:8443` |
 | Mode B: nginx fails to start, `unknown directive "stream"` | stream module missing. Install `libnginx-mod-stream`, or use an nginx image built `--with-stream` (`nginx:alpine` has it) |
+| `xui.py`: `HTTP 403` / CSRF errors | wrong `--panel` base path, or the 3x-ui version changed its API. The API docs are embedded in the binary: `docker exec 3x-ui sh -c "strings /app/x-ui" \| grep '"/panel/api/'` |
 | Client connects but nothing loads | client address/port points to 8443 instead of `<ip>:443`, or wrong SNI / public key / short ID |
 | Chinese sites don't load through the VPN | expected with the server rules: enable China-direct routing in the client |
 | Works abroad, not in China | IP blocked (check itdog), or the Reality target is blocked in China. Pick another target |
